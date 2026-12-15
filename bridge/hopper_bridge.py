@@ -1639,9 +1639,13 @@ def _dispatch(method, params):
             _api_text(name, "Bookmark name")
         has_bookmark = _bookmark_api(document, "hasBookmarkAtAddress")
         exists = has_bookmark(address)
-        if name is None and exists:
-            # Omission means preserve the existing bookmark and its name.
-            return True
+        if name is None:
+            if exists:
+                # Omission means preserve the existing bookmark and its name.
+                return True
+            # Nothing to preserve at an unbookmarked address; omission must
+            # not create an unnamed bookmark.
+            return False
         _bookmark_api(document, "getBookmarkName")
         if name == "" and exists:
             rename = _bookmark_api(document, "renameBookmarkAtAddress")

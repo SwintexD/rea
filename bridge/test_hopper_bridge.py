@@ -545,5 +545,82 @@ class HopperBridgeAuthTest(unittest.TestCase):
         self.assertEqual(replies[1]["result"], {"ok": True})
 
 
+class FakeBookmarkDocument:
+    """Segment-backed document exposing only Hopper's bookmark API."""
+
+    def __init__(self):
+        self.segments = [FakeSegment(0x1000, 0x1000, {})]
+        self.bookmarks = {}
+        self.setter_calls = []
+        self.rename_calls = []
+
+    def getSegmentAtAddress(self, address):
+        for segment in self.segments:
+            if segment.start <= address < segment.start + segment.length:
+                return segment
+        return None
+
+    def hasBookmarkAtAddress(self, address):
+        return address in self.bookmarks
+
+    def getBookmarkName(self, address):
+        return self.bookmarks.get(address)
+
+    def setBookmarkAtAddress(self, address, name):
+        self.setter_calls.append((address, name))
+        self.bookmarks[address] = name
+
+    def renameBookmarkAtAddress(self, address, name):
+        self.rename_calls.append((address, name))
+        self.bookmarks[address] = name
+
+    def getBookmarks(self):
+        return list(self.bookmarks)
+
+
+class SetBookmarkTests(unittest.TestCase):
+    def dispatch(self, document, params):
+        bridge = load_bridge()
+        provider = type(
+            "FakeDocumentProvider",
+            (),
+            {
+                "getAllDocuments": classmethod(lambda cls: [document]),
+                "getCurrentDocument": classmethod(lambda cls: document),
+            },
+        )
+        bridge["Document"] = provider
+        bridge["_hopper_api"] = bridge["HopperApiFacade"](provider)
+        bridge["_rea_session_document"] = document
+        return bridge["_dispatch"]("set_bookmark", params)
+
+    def test_omitted_name_preserves_an_existing_bookmark_without_writes(self):
+        document = FakeBookmarkDocument()
+        document.bookmarks[0x1800] = "keeper"
+        self.assertTrue(
+            self.dispatch(document, {"address": "0x1800"}),
+            "omission over an existing bookmark reports preservation",
+        )
+        self.assertEqual(document.setter_calls, [])
+        self.assertEqual(document.rename_calls, [])
+        self.assertEqual(document.bookmarks, {0x1800: "keeper"})
+
+    def test_omitted_name_at_an_unbookmarked_address_is_a_no_op(self):
+        document = FakeBookmarkDocument()
+        self.assertFalse(
+            self.dispatch(document, {"address": "0x1800"}),
+            "omission over an unbookmarked address reports no bookmark",
+        )
+        self.assertEqual(document.setter_calls, [])
+        self.assertEqual(document.rename_calls, [])
+        self.assertEqual(document.bookmarks, {})
+
+    def test_explicit_name_still_creates_the_bookmark(self):
+        document = FakeBookmarkDocument()
+        self.assertTrue(self.dispatch(document, {"address": "0x1800", "name": "marked"}))
+        self.assertEqual(document.setter_calls, [(0x1800, "marked")])
+        self.assertEqual(document.bookmarks, {0x1800: "marked"})
+
+
 if __name__ == "__main__":
     unittest.main()
