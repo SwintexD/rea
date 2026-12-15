@@ -148,18 +148,79 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
           `member overlaps the directory: ${entry.sourcePath}`,
         );
     }
+    // Account in-pack bytes the directory does not claim: the header, the
+    // directory and the member extents tile the pack; any other byte belongs
+    // to no listed member, and members the directory does not list may exist
+    // there. The exporter aligns region boundaries to 16 bytes, so a padding
+    // gap of at most 15 bytes ending on such a boundary stays structural;
+    // anything else is unaccounted, matching the ZIP reader's byte account.
+    const regions = [
+      {
+        start: header.directory_start,
+        end: directoryEnd,
+      },
+      ...entries
+        .filter((entry) => entry.declaredSize > 0)
+        .map((entry) => ({
+          start: entry.byteOffset,
+          end: entry.byteOffset + entry.declaredSize,
+        })),
+    ].sort((left, right) => left.start - right.start);
+    let unaccountedBytes = 0;
+    let unaccountedRanges = 0;
+    let firstUnaccountedOffset: number | undefined;
+    let overlappingExtents = 0;
+    let scanCursor = godotPckHeaderEnd(
+      header.pack_start,
+      header.format_version,
+    );
+    for (const region of regions) {
+      if (region.start > scanCursor) {
+        const alignment =
+          region.start % 16 === 0 && region.start - scanCursor <= 15;
+        if (!alignment) {
+          unaccountedBytes += region.start - scanCursor;
+          unaccountedRanges += 1;
+          firstUnaccountedOffset ??= scanCursor;
+        }
+      } else if (region.start < scanCursor) {
+        overlappingExtents += 1;
+      }
+      scanCursor = Math.max(scanCursor, region.end);
+    }
+    if (scanCursor < header.pack_end) {
+      const alignment =
+        header.pack_end % 16 === 0 && header.pack_end - scanCursor <= 15;
+      if (!alignment) {
+        unaccountedBytes += header.pack_end - scanCursor;
+        unaccountedRanges += 1;
+        firstUnaccountedOffset ??= scanCursor;
+      }
+    }
+    const coverageLimitations = [
+      ...(removalRecords === 0
+        ? []
+        : [
+            `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
+          ]),
+      ...(unaccountedRanges === 0
+        ? []
+        : [
+            `The Godot PCK directory does not account for ${String(unaccountedBytes)} byte(s) in ${String(unaccountedRanges)} range(s) after it, first at offset ${String(firstUnaccountedOffset)}; members it does not list may exist there.`,
+          ]),
+      ...(overlappingExtents === 0
+        ? []
+        : [
+            `${String(overlappingExtents)} Godot PCK member extent(s) overlap another member extent; those claims were not used to establish complete coverage.`,
+          ]),
+    ];
     await this.verifyCarrier(signal);
     return {
       entries,
-      coverage:
-        removalRecords === 0
-          ? { status: "complete", limitations: [] }
-          : {
-              status: "unknown",
-              limitations: [
-                `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
-              ],
-            },
+      coverage: {
+        status: coverageLimitations.length === 0 ? "complete" : "unknown",
+        limitations: coverageLimitations,
+      },
     };
   }
   async #readEntry(

@@ -233,6 +233,49 @@ describe("GodotPckArtifactReader format 1", () => {
     });
   });
 
+  it("downgrades coverage when in-pack bytes belong to no listed member", async () => {
+    for (const gap of [16, 96]) {
+      await withReader(
+        buildGodotPck(2, [{ path: "res://main.gdc", data: "extends Node\n" }], {
+          dataGap: gap,
+        }),
+        async (reader) => {
+          const coverage: ArtifactReaderTraversal[] = [];
+          const entries = await list(reader, {
+            onCoverage: (facts) => coverage.push(facts),
+          });
+          expect(entries).toHaveLength(1);
+          expect(coverage).toHaveLength(1);
+          expect(coverage[0]?.status).toBe("unknown");
+          expect(coverage[0]?.limitations.join(" ")).toContain(
+            `does not account for ${String(gap)} byte(s) in 1 range(s) after it`,
+          );
+          expect(coverage[0]?.limitations.join(" ")).toContain(
+            "members it does not list may exist there",
+          );
+          // The listed member still reads normally.
+          expect(await text(await reader.open(entries[0]!))).toBe(
+            "extends Node\n",
+          );
+        },
+      );
+    }
+  });
+
+  it("keeps complete coverage when members account for every in-pack byte", async () => {
+    await withReader(
+      buildGodotPck(2, [
+        { path: "res://main.gdc", data: "extends Node\n" },
+        { path: "res://other.gdc", data: "extends Node2\n" },
+      ]),
+      async (reader) => {
+        const coverage: ArtifactReaderTraversal[] = [];
+        await list(reader, { onCoverage: (facts) => coverage.push(facts) });
+        expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+      },
+    );
+  });
+
   it.each([
     [
       "zero-offset removal",

@@ -73,19 +73,23 @@ export const buildGodotPck1 = (
 export const buildGodotPck = (
   version: 2 | 3 | 4,
   members: readonly GodotPckMember[],
-  options: { packFlags?: number; fileCount?: number } = {},
+  options: { packFlags?: number; fileCount?: number; dataGap?: number } = {},
 ): Buffer => {
   const data: Buffer[] = [];
   const offsets: number[] = [];
   const memberBytes: Buffer[] = [];
   let dataBytes = 0;
   for (const member of members) {
-    offsets.push(dataBytes);
-    const bytes = pad4(Buffer.from(member.data));
-    memberBytes.push(Buffer.from(member.data));
+    // Member data is contiguous in real exporter packs; offsets track the
+    // exact declared sizes. dataGap models in-pack bytes the directory does
+    // not claim (after the directory in format 2, before members in 3/4).
+    offsets.push((options.dataGap ?? 0) + dataBytes);
+    const bytes = Buffer.from(member.data);
+    memberBytes.push(bytes);
     data.push(bytes);
     dataBytes += bytes.length;
   }
+  const gap = Buffer.alloc(options.dataGap ?? 0);
   const directory = Buffer.concat([
     pckU32(options.fileCount ?? members.length),
     ...members.flatMap((member, index) => {
@@ -120,8 +124,8 @@ export const buildGodotPck = (
     Buffer.alloc(headerBytes - header.length),
   ]);
   return version === 2
-    ? Buffer.concat([paddedHeader, directory, ...data])
-    : Buffer.concat([paddedHeader, ...data, directory]);
+    ? Buffer.concat([paddedHeader, directory, gap, ...data])
+    : Buffer.concat([paddedHeader, gap, ...data, directory]);
 };
 
 export const embedGodotPck = (pack: Buffer): Buffer =>
