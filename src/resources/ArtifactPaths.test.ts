@@ -6,6 +6,8 @@ import {
   destinationCaseCollision,
   DestinationCaseCollisionFailure,
   annotateEnglishUnicodeCaseCollisions,
+  annotateDuplicateLogicalPathCollisions,
+  DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION,
   ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
   normalizeArtifactPath,
 } from "./ArtifactPaths.js";
@@ -255,5 +257,66 @@ it("reports a file prefix conflict without inserting the candidate", () => {
   expect(refused.readerLimit).toMatchObject({
     parameter: "artifact_limits.deno.path_nodes",
     effective_value: 2,
+  });
+});
+
+describe("annotateDuplicateLogicalPathCollisions", () => {
+  const annotate = (
+    occurrences: readonly {
+      entry_kind: "file";
+      logical_path: string;
+      source_path?: string;
+    }[],
+  ) => {
+    const prepared = occurrences.map((occurrence) => ({
+      ...occurrence,
+      limitations: [] as string[],
+    }));
+    const limitation = annotateDuplicateLogicalPathCollisions(prepared);
+    return {
+      limitation,
+      warnings: prepared.flatMap(({ limitations }) => limitations),
+    };
+  };
+
+  it("annotates NFC-distinct archive spellings on each occurrence", () => {
+    const nfc = "café.txt";
+    const nfd = "cafe\u0301.txt";
+    const { limitation, warnings } = annotate([
+      { entry_kind: "file", logical_path: normalizeArtifactPath(nfc) },
+      {
+        entry_kind: "file",
+        logical_path: normalizeArtifactPath(nfd),
+        source_path: nfd,
+      },
+    ]);
+    expect(limitation).toBe(DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION);
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings) {
+      expect(warning).toContain("Unicode NFC normalization");
+      expect(warning).toContain("café.txt");
+    }
+    expect(warnings.join(" ")).toContain("cafe\\u{301}.txt");
+    expect(warnings.join(" ")).toContain("caf\\u{e9}.txt");
+  });
+
+  it("annotates exact duplicate names with the occurrence count", () => {
+    const { limitation, warnings } = annotate([
+      { entry_kind: "file", logical_path: "a.txt" },
+      { entry_kind: "file", logical_path: "a.txt" },
+    ]);
+    expect(limitation).toBe(DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION);
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings)
+      expect(warning).toContain("occurs 2 times in this container");
+  });
+
+  it("leaves unique logical paths and directory-less entries unannotated", () => {
+    const { limitation, warnings } = annotate([
+      { entry_kind: "file", logical_path: "a.txt" },
+      { entry_kind: "file", logical_path: "b.txt" },
+    ]);
+    expect(limitation).toBeUndefined();
+    expect(warnings).toEqual([]);
   });
 });

@@ -8,7 +8,10 @@ import { describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
-import { ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION } from "../../../../src/resources/ArtifactPaths.js";
+import {
+  DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION,
+  ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
+} from "../../../../src/resources/ArtifactPaths.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
 import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
@@ -126,6 +129,29 @@ it("extracts case-distinct names only when the destination can preserve them", a
   if (!extracted.ok) throw extracted.error;
   expect(await readFile(join(output, "Main.js"), "utf8")).toBe("upper");
   expect(await readFile(join(output, "main.js"), "utf8")).toBe("lower");
+});
+
+it("discloses NFC-distinct member names that share one logical path in inventory", async () => {
+  const root = await createTestTempDirectory("rea-nfc-distinct-zip-");
+  const path = join(root, "fixture.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("caf\u00e9.txt", new TextReader("composed"));
+  await writer.add("cafe\u0301.txt", new TextReader("decomposed"));
+  await writeFile(path, await writer.close());
+  const parsed = await parseBinaryTarget(path);
+  if (!parsed.ok) throw parsed.error;
+  const result = await inventory(parsed.value);
+  const members = result.occurrences.filter(
+    ({ logical_path }) => logical_path === "caf\u00e9.txt",
+  );
+  expect(members).toHaveLength(2);
+  for (const member of members)
+    expect(member.limitations).toContainEqual(
+      expect.stringContaining("collides under Unicode NFC normalization"),
+    );
+  expect(result.limitations).toContain(
+    DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION,
+  );
 });
 
 it("preserves colon names in inventory and refuses Windows stream materialization", async () => {

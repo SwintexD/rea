@@ -24,6 +24,9 @@ const ENGLISH_UNICODE_CASE_NOTE =
 
 export const ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION = `Logical archive names collide under English (en-US) Unicode case folding; a case-insensitive destination cannot store both spellings. ${ENGLISH_UNICODE_CASE_NOTE}`;
 
+export const DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION =
+  "Repeated logical archive names resolve to one normalized logical path under Unicode NFC, or repeat with identical spelling; a single destination path cannot store both occurrences.";
+
 export class DestinationCaseCollisionFailure extends ArtifactReaderFailure {
   constructor(
     readonly requestedPath: string,
@@ -233,6 +236,61 @@ export const annotateEnglishUnicodeCaseCollisions = (
   return ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION;
 };
 
+export const annotateDuplicateLogicalPathCollisions = (
+  occurrences: readonly {
+    readonly entry_kind: ArtifactEntry["kind"];
+    readonly logical_path: string;
+    readonly source_path?: string;
+    limitations: string[];
+  }[],
+): string | undefined => {
+  const destinations = occurrences.filter(({ entry_kind }) =>
+    hasDestinationPath(entry_kind),
+  );
+  const groups = new Map<string, { spellings: Set<string>; count: number }>();
+  for (const occurrence of destinations) {
+    const group = groups.get(occurrence.logical_path) ?? {
+      spellings: new Set<string>(),
+      count: 0,
+    };
+    group.spellings.add(occurrence.source_path ?? occurrence.logical_path);
+    group.count += 1;
+    groups.set(occurrence.logical_path, group);
+  }
+  let annotated = false;
+  for (const occurrence of destinations) {
+    const group = groups.get(occurrence.logical_path);
+    if (group === undefined || group.count < 2) continue;
+    const spellings = [...group.spellings].sort();
+    const own = occurrence.source_path ?? occurrence.logical_path;
+    const other = spellings.find((spelling) => spelling !== own);
+    occurrence.limitations.push(
+      other === undefined
+        ? duplicateOccurrenceLimitation(occurrence.logical_path, group.count)
+        : normalizationCollisionLimitation(occurrence.logical_path, other),
+    );
+    annotated = true;
+  }
+  return annotated ? DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION : undefined;
+};
+const spelledOut = (text: string): string =>
+  [...text]
+    .map((character) => {
+      const point = character.codePointAt(0) ?? 0;
+      return point > 0x7e || point < 0x20
+        ? `\\u{${point.toString(16)}}`
+        : character;
+    })
+    .join("");
+
+const normalizationCollisionLimitation = (
+  path: string,
+  other: string,
+): string =>
+  `Logical path ${path} collides under Unicode NFC normalization with archive spelling ${spelledOut(other)}; a normalization-insensitive destination cannot store both spellings.`;
+
+const duplicateOccurrenceLimitation = (path: string, count: number): string =>
+  `Logical path ${path} occurs ${String(count)} times in this container with identical spelling; a single destination path cannot store both occurrences.`;
 interface CaseCollision {
   readonly prefix: string;
   readonly other: string;

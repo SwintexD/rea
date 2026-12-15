@@ -145,6 +145,8 @@ export {
   DestinationPathUnrepresentableFailure,
   absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
+  annotateDuplicateLogicalPathCollisions,
+  DUPLICATE_LOGICAL_PATH_INVENTORY_LIMITATION,
   currentDirectoryPrefixLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
