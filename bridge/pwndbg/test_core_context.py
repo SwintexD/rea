@@ -14,7 +14,7 @@ BRIDGE = Path(__file__).with_name("core_context.py")
 
 
 class CoreContextTests(unittest.TestCase):
-    def inspect(self, failure=None, connection="core", symbols=None, architecture="x86_64-little-endian", objfile="recorded-executable", output_bytes=16384):
+    def inspect(self, failure=None, connection="core", symbols=None, architecture="x86_64-little-endian", objfile="recorded-executable", output_bytes=16384, stale_artifacts=False):
         commands, reads, queries = [], [], []
         state = {"executable": None, "symbols": None, "connection": None}
         gdb = types.ModuleType("gdb")
@@ -59,6 +59,11 @@ class CoreContextTests(unittest.TestCase):
             root = Path(directory)
             stage = root / "debugger"
             stage.mkdir()
+            if stale_artifacts:
+                # A prior attempt of the same owned request aborted after
+                # writing these; the retry must recover instead of failing.
+                (stage / "no-libraries").mkdir()
+                reply.write_text('{"ok": false, "reason": "decoder", "message": "stale"}')
             plugin = root / "gdbinit.py"
             plugin.write_text("")
             request = stage / "request.json"
@@ -125,3 +130,8 @@ class CoreContextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_recovers_artifacts_left_by_an_aborted_prior_attempt(self):
+        result, _commands, _reads, queries = self.inspect(stale_artifacts=True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(queries, ["maps"])

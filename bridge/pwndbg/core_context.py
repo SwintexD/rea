@@ -18,7 +18,10 @@ def inspect(request):
         raise ContextFailure("decoder", "Owned GDB unexpectedly has an inferior connection before core loading.")
     root = Path(os.environ["REA_CORE_CONTEXT_REQUEST"]).parent
     empty = root / "no-libraries"
-    empty.mkdir(mode=0o700)
+    # The request directory is owned by this request; an existing directory is
+    # a leftover from an aborted attempt of the same request, and reusing it
+    # beats failing the retry with a bare FileExistsError decoder reply.
+    empty.mkdir(mode=0o700, exist_ok=True)
     for command in ["set auto-load off", "set debuginfod enabled off", "set auto-solib-add off", "set history save off", "set pagination off", "set target-file-system-kind unix",
                     "set sysroot ./no-libraries", "set solib-search-path ./no-libraries",
                     "set debug-file-directory ./no-libraries"]:
@@ -96,7 +99,13 @@ def main():
         encoded = json.dumps(reply, ensure_ascii=True, allow_nan=False).encode("utf-8")
         if len(encoded) > output_bytes:
             encoded = json.dumps({"ok": False, "reason": "output-limit", "message": "Complete debugger context exceeds producer_limits.output_bytes=" + str(output_bytes) + "."}).encode("utf-8")
-        descriptor = os.open(request["reply_path"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            descriptor = os.open(request["reply_path"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            # A prior attempt of the same owned request left an unread reply;
+            # this attempt's reply is the one the supervisor must read.
+            os.unlink(request["reply_path"])
+            descriptor = os.open(request["reply_path"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(encoded)
     except MemoryError:
