@@ -21,6 +21,21 @@ def lower_resource_limits(policy):
     return limits
 
 
+def open_exclusive_owned(path):
+    """Open this request's exactly-once artifact, replacing an aborted attempt's leftover.
+
+    The request directory is owned by this request, and this runtime is its only
+    writer. A leftover limits.json or reply from a prior attempt of the same
+    request was never consumed, so this attempt replaces it instead of dying on
+    EEXIST with an untyped traceback at the reply boundary.
+    """
+    try:
+        return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        os.unlink(path)
+        return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+
 def main(request_path, inspect, failure_type, profile):
     request = json.loads(Path(request_path).read_text(encoding="utf-8"))
     policy = request["producer_limits"]
@@ -36,7 +51,7 @@ def main(request_path, inspect, failure_type, profile):
     memory_reserve = bytearray(1024 * 1024)
     try:
         limits = lower_resource_limits(policy)
-        descriptor = os.open(Path(request_path).parent / "limits.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        descriptor = open_exclusive_owned(Path(request_path).parent / "limits.json")
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(limits, handle)
         value = inspect(Path(request["snapshot_path"]), Path(request_path).parent / "cache")
@@ -56,7 +71,7 @@ def main(request_path, inspect, failure_type, profile):
     encoded = json.dumps(reply, ensure_ascii=True, allow_nan=False).encode("utf-8")
     if len(encoded) > policy["output_bytes"]:
         encoded = json.dumps({"ok": False, "reason": "output-limit", "message": "Complete artifact result exceeds producer_limits.output_bytes=" + str(policy["output_bytes"]) + "."}).encode("utf-8")
-    descriptor = os.open(request["reply_path"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = open_exclusive_owned(request["reply_path"])
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(encoded)
 
