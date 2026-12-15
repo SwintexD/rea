@@ -12,6 +12,7 @@ import { createHash, type Hash } from "node:crypto";
 
 import {
   annotateEnglishUnicodeCaseCollisions,
+  annotateDuplicateLogicalPathCollisions,
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactEntryContentUnavailable,
@@ -131,6 +132,7 @@ export const scanReader = async (
 ): Promise<
   ScanEntries & {
     readonly caseCollisionLimitation: string | undefined;
+    readonly duplicateCollisionLimitation: string | undefined;
     readonly inesRegionScan: InesRegionScan | undefined;
     readonly parentResolution: ArtifactParentResolution;
     readonly traversal: ArtifactReaderTraversal;
@@ -146,6 +148,7 @@ export const scanReader = async (
     return {
       ...entries,
       caseCollisionLimitation: undefined,
+      duplicateCollisionLimitation: undefined,
       inesRegionScan: undefined,
       parentResolution: {
         unknownParentOccurrences: new Set(),
@@ -201,6 +204,8 @@ export const scanReader = async (
   return {
     ...entries,
     caseCollisionLimitation: annotateEnglishUnicodeCaseCollisions(occurrences),
+    duplicateCollisionLimitation:
+      annotateDuplicateLogicalPathCollisions(occurrences),
     inesRegionScan:
       context.reconstruction === undefined
         ? undefined

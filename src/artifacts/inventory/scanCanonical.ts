@@ -353,6 +353,7 @@ const scanCanonical = async <T = undefined>(
           occurrences: [],
           pendingContradictions: [],
           caseCollisionLimitation: undefined,
+          duplicateCollisionLimitation: undefined,
           inesRegionScan: undefined,
           parentResolution: {
             unknownParentOccurrences: new Set(),
@@ -703,6 +704,7 @@ const buildInventorySnapshot = async (
       ],
       integrityContradictions,
       input.caseCollisionLimitation,
+      input.duplicateCollisionLimitation,
     ),
   };
 };
@@ -944,9 +946,13 @@ const buildLimitations = (
   scopeLimitations: readonly string[],
   integrityContradictions: readonly IntegrityContradiction[],
   caseCollisionLimitation: string | undefined,
+  duplicateCollisionLimitation: string | undefined,
 ): string[] => [
   ...scopeLimitations,
   ...(caseCollisionLimitation === undefined ? [] : [caseCollisionLimitation]),
+  ...(duplicateCollisionLimitation === undefined
+    ? []
+    : [duplicateCollisionLimitation]),
   ...(integrityContradictions.length === 0
     ? []
     : [
